@@ -1598,14 +1598,19 @@ export function ShareFilesBrowser({
   }
 
   const downloadSelected = async () => {
-    // When in the UPLOADS root view, subfolders are separate groups — include files from all
-    // upload groups so selections spanning subfolders are fully represented.
-    const scopedFiles = openFolder
-      ? openUploadsRoot
-        ? rootUploadGroups.flatMap((group) => [...(group.mainFile ? [group.mainFile] : []), ...group.subFiles])
-        : filesInOpenFolder
-      : groups.flatMap((group) => [...(group.mainFile ? [group.mainFile] : []), ...group.subFiles])
-    const selectedFiles = scopedFiles.filter((file) => selectedFileIds.has(getDownloadableFileKey(file)))
+    // Resolve the selection against every group, not just the open folder: subfolders are
+    // separate groups (`UPLOADS / A/B`), so ticking a subfolder card inside an open folder
+    // selects files that aren't in filesInOpenFolder. Scoping here made "Download (N)" a
+    // silent no-op. This also matches the button's count, which is the whole selection.
+    const seen = new Set<string>()
+    const selectedFiles = groups
+      .flatMap((group) => [...(group.mainFile ? [group.mainFile] : []), ...group.subFiles])
+      .filter((file) => {
+        const key = getDownloadableFileKey(file)
+        if (!selectedFileIds.has(key) || seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
     await downloadFileSet(selectedFiles)
   }
 
@@ -2395,6 +2400,25 @@ export function ShareFilesBrowser({
       </div>
     ) : null
 
+    // Cursor mirrors the onClick branches below, in the same order: only signal
+    // clickability when a single click actually opens something. Uploaded images/audio
+    // don't open on click (double-click downloads), so they get the default cursor.
+    const clickCursorClass = blockInactiveVideoInteraction
+      ? null
+      : isViewableDocumentFile(file) && resolveDocumentViewUrl
+        ? 'cursor-pointer'
+        : file.type === 'upload-file'
+          ? null
+          : file.type === 'video' && file.videoId && onOpenVideoVersion
+            ? 'cursor-pointer'
+            : isImageFile
+              ? 'cursor-zoom-in'
+              : fileKind === 'video' && file.type !== 'video'
+                ? 'cursor-pointer'
+                : isAudioFile
+                  ? 'cursor-zoom-in'
+                  : null
+
     return (
       <div
         key={fileKey}
@@ -2402,8 +2426,7 @@ export function ShareFilesBrowser({
         data-file-preview-key={fileKey}
         className={cn(
           'rounded-xl bg-card transition-colors overflow-hidden shadow-sm',
-          (isImageFile || isAudioFile) && 'cursor-zoom-in',
-          isViewableDocumentFile(file) && resolveDocumentViewUrl && 'cursor-pointer',
+          clickCursorClass,
           muteInactiveVideoVersion && 'opacity-55 saturate-0',
           isSelected
             ? 'border-2 border-primary/85 hover:border-primary'
