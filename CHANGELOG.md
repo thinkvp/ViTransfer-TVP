@@ -5,6 +5,17 @@ All notable changes to ViTransfer-TVP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.8] - 2026-11-29
+
+### Changed
+
+- **Dependency refresh** — routine minor and patch updates across the app (including the HTML sanitiser, upload file-type detection, passkeys, email and S3 libraries), plus new major versions of the web-push, PDF text extraction, dotenv and Anthropic SDK packages. The Anthropic AI driver now uses Anthropic's 2026-10-21 API version. No configuration changes are needed.
+
+### Fixed
+
+- **Deleting a video version now removes its custom thumbnail image** — if a version used one of its own image assets as its thumbnail, deleting the version left that image in storage, and the weekly storage scan reported it as an orphan file. Files left behind by earlier deletions can be removed with the orphan project-file cleanup in Settings → Developer Tools.
+- **"Download selected" works for subfolders ticked inside an open folder** — on the share page's file browser, selecting a subfolder card while inside a folder and pressing Download (N) did nothing. The download now includes everything the button counts. The pointer also now only changes over files that actually open on a single click.
+
 ## [2.8.7] - 2026-11-23
 
 ### Added
