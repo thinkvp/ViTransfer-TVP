@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { recalculateAndStoreProjectPreviewBytes, recalculateAndStoreProjectTotalBytes } from '@/lib/project-total-bytes'
 import { deleteDirectory, deleteFile, moveDirectory, pruneEmptyParentDirectories, getFilePath } from '@/lib/storage'
 // eslint-disable-next-line no-restricted-imports
-import { renameStoredPaths, deleteStoredFilesForEntity, getStoredFilePath, countStoredFilesByPath, deleteStoredFilesByCriteria, getStoredFileRecords } from '@/lib/stored-file'
+import { renameStoredPaths, deleteStoredFilesForEntity, getStoredFilePath, findSharedStoragePaths, deleteStoredFilesByCriteria, getStoredFileRecords } from '@/lib/stored-file'
 import { requireApiUser } from '@/lib/auth'
 import { getAutoApproveProject } from '@/lib/settings'
 import { getSecuritySettings } from '@/lib/video-access'
@@ -819,14 +819,29 @@ export async function DELETE(
         })
       }
 
-      // Delete asset files via StoredFile
+      // Asset originals, plus a selected thumbnail that lives outside the generated preview
+      // tree (a custom thumbnail set from an asset), are deleted only when nothing outside
+      // this video still references them.
+      //
+      // "Set as thumbnail" points the video's THUMBNAIL row at the asset's ORIGINAL file, so
+      // the two rows share one physical path. Every row owned by this video or its assets
+      // is about to be deleted, so all of them must be excluded from the reference check —
+      // excluding only the row being considered lets each row veto the other's deletion,
+      // and the file is orphaned once both rows are removed.
+      const ownedEntityIds = [id, ...video.assets.map((asset) => asset.id)]
+      const candidatePaths: string[] = []
       for (const asset of video.assets) {
         const assetPath = await getStoredFilePath('VIDEO_ASSET', asset.id, 'ORIGINAL')
-        if (assetPath) {
-          const sharedCount = await countStoredFilesByPath(assetPath, { excludeEntityType: 'VIDEO_ASSET', excludeEntityId: asset.id })
-          if (sharedCount === 0) {
-            await deleteFile(assetPath)
-          }
+        if (assetPath) candidatePaths.push(assetPath)
+      }
+      const thumbPath = await getStoredFilePath('VIDEO', id, 'THUMBNAIL')
+      if (thumbPath && !thumbPath.startsWith(`${previewRoot}/`)) {
+        candidatePaths.push(thumbPath)
+      }
+      const stillShared = await findSharedStoragePaths(candidatePaths, { excludeEntityIds: ownedEntityIds })
+      for (const path of new Set(candidatePaths)) {
+        if (!stillShared.has(path)) {
+          await deleteFile(path)
         }
       }
 
@@ -839,20 +854,6 @@ export async function DELETE(
       // Delete the entire preview tree for this video version. That covers preview mp4s,
       // timeline assets, the canonical thumbnail.jpg, and all video-asset preview derivatives.
       await deleteDirectory(previewRoot).catch(() => {})
-
-      // If the selected thumbnail points outside the generated preview tree (for example,
-      // a custom thumbnail set from an asset), delete that physical file only when it is
-      // not referenced by any other video or asset.
-      const thumbPath = await getStoredFilePath('VIDEO', id, 'THUMBNAIL')
-      if (thumbPath && !thumbPath.startsWith(`${previewRoot}/`)) {
-        const thumbnailSharedAssets = await countStoredFilesByPath(thumbPath, { excludeEntityType: 'VIDEO_ASSET', excludeEntityId: id })
-        const thumbnailSharedVideos = await countStoredFilesByPath(thumbPath, { excludeEntityType: 'VIDEO', excludeEntityId: id })
-
-        // Only delete if no other assets or videos reference this thumbnail path
-        if (thumbnailSharedAssets === 0 && thumbnailSharedVideos === 0) {
-          await deleteFile(thumbPath)
-        }
-      }
     } catch (error) {
       console.error(`Failed to delete files for video ${video.id}:`, error)
       // Continue with database deletion even if storage deletion fails
