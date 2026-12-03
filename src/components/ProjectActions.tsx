@@ -156,7 +156,14 @@ export default function ProjectActions({ project, videos, onRefresh }: ProjectAc
     return acc
   }, {} as Record<string, Video[]>)
 
-  const videoNames = Object.keys(videosByName)
+  // Natural A–Z ordering for the notification pickers ("clip 2" before "clip 10").
+  const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+  const sortedReadyVideos = [...readyVideos].sort(
+    (a, b) => nameCollator.compare(a.name, b.name) || nameCollator.compare(a.versionLabel ?? '', b.versionLabel ?? '')
+  )
+  const sortedAlbums = [...albums].sort((a, b) => nameCollator.compare(a.name, b.name))
+
+  const videoNames = Object.keys(videosByName).sort(nameCollator.compare)
   const versionsForSelectedVideo = selectedVideoName ? videosByName[selectedVideoName] : []
 
   const assignedUsers = useMemo(
@@ -924,7 +931,7 @@ export default function ProjectActions({ project, videos, onRefresh }: ProjectAc
                       <SelectValue placeholder={albumsLoading ? 'Loading albums…' : 'Select an album...'} />
                     </SelectTrigger>
                     <SelectContent>
-                      {albums.map((a) => (
+                      {sortedAlbums.map((a) => (
                         <SelectItem key={a.id} value={a.id}>
                           {a.name}
                         </SelectItem>
@@ -995,7 +1002,7 @@ export default function ProjectActions({ project, videos, onRefresh }: ProjectAc
                     {readyVideos.length === 0 ? (
                       <div className="text-xs text-muted-foreground">No ready videos.</div>
                     ) : (
-                      readyVideos.map((v) => {
+                      sortedReadyVideos.map((v) => {
                         const checked = selectedItemVideoIds.includes(v.id)
                         return (
                           <label key={v.id} className="flex items-start gap-2 cursor-pointer">
@@ -1035,7 +1042,7 @@ export default function ProjectActions({ project, videos, onRefresh }: ProjectAc
                       ) : albums.length === 0 ? (
                         <div className="text-xs text-muted-foreground">No albums.</div>
                       ) : (
-                        albums.map((a) => {
+                        sortedAlbums.map((a) => {
                           const checked = selectedItemAlbumIds.includes(a.id)
                           const photoCount = a._count?.photos ?? 0
                           return (
