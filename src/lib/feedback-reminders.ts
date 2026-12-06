@@ -1,7 +1,7 @@
 import crypto from 'crypto'
 import type { NextRequest } from 'next/server'
 import { prisma } from './db'
-import { renderFeedbackReminderEmail, sendEmail } from './email'
+import { getEmailSettings, renderFeedbackReminderEmail, sendEmail } from './email'
 import { generateShareUrl } from './url'
 import { buildUnsubscribeUrl } from './unsubscribe'
 import { isFeedbackDeadlineActive } from './feedback-deadline'
@@ -141,20 +141,24 @@ export async function sendFeedbackReminderEmails(params: {
   }
 
   const singleVideoId = deadlines.length === 1 ? deadlines[0].videoId : null
+  // Same rule as every other client email: no open-tracking row when pixels are off.
+  const trackingPixelsEnabled = (await getEmailSettings()).emailTrackingPixelsEnabled ?? true
   const sentTo: string[] = []
   let failed = 0
 
   for (const r of recipients) {
     try {
-      const tracking = await prisma.emailTracking.create({
-        data: {
-          token: crypto.randomBytes(32).toString('base64url'),
-          projectId,
-          type: FEEDBACK_REMINDER_EMAIL_TYPE,
-          videoId: singleVideoId,
-          recipientEmail: r.email!,
-        },
-      })
+      const tracking = trackingPixelsEnabled
+        ? await prisma.emailTracking.create({
+            data: {
+              token: crypto.randomBytes(32).toString('base64url'),
+              projectId,
+              type: FEEDBACK_REMINDER_EMAIL_TYPE,
+              videoId: singleVideoId,
+              recipientEmail: r.email!,
+            },
+          })
+        : null
       const rendered = await renderFeedbackReminderEmail({
         clientName: r.name || 'there',
         projectTitle: project.title,
@@ -162,7 +166,7 @@ export async function sendFeedbackReminderEmails(params: {
         videos: deadlines.map((d) => ({ name: d.name, versionLabel: d.versionLabel, feedbackDueDate: d.feedbackDueDate })),
         isPasswordProtected,
         unsubscribeUrl: appOrigin ? buildUnsubscribeUrl(appOrigin, projectId, r.id) : undefined,
-        trackingToken: tracking.token,
+        trackingToken: tracking?.token,
       })
       const result = await send({ to: r.email!, subject: rendered.subject, html: rendered.html })
       if (result.success) sentTo.push(r.email!)

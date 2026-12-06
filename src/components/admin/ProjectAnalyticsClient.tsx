@@ -112,10 +112,20 @@ interface ViewActivity {
   createdAt: Date
 }
 
+type EmailDescription =
+  | 'All Ready Videos'
+  | 'Selected Items Ready'
+  | 'Specific Album Ready'
+  | 'New Comment'
+  | 'Comment Summary'
+  | 'Project Password'
+  | 'Feedback Reminder'
+  | 'Specific Video & Version'
+
 interface EmailActivity {
   id: string
   type: 'EMAIL'
-  description: 'All Ready Videos' | 'Specific Video & Version' | 'Specific Album Ready' | 'Comment Summary'
+  description: EmailDescription
   recipients: string[]
   videoName?: string
   versionLabel?: string
@@ -125,7 +135,7 @@ interface EmailActivity {
 interface EmailOpenActivity {
   id: string
   type: 'EMAIL_OPEN'
-  description: 'All Ready Videos' | 'Specific Video & Version' | 'Specific Album Ready' | 'Comment Summary'
+  description: EmailDescription
   recipientEmail: string
   videoName?: string
   versionLabel?: string

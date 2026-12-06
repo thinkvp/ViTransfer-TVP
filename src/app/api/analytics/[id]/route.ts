@@ -11,6 +11,22 @@ export const dynamic = 'force-dynamic'
 const COUNTED_DOWNLOAD_EVENT_TYPES = ['DOWNLOAD_COMPLETE', 'DOWNLOAD_SUCCEEDED']
 const DOWNLOAD_ACTIVITY_EVENT_TYPES = ['DOWNLOAD_COMPLETE', 'DOWNLOAD_SUCCEEDED', 'DOWNLOAD_FAILED']
 
+// ProjectEmailEvent / EmailTracking `type` → label shown in project analytics.
+// Keep in sync with EmailDescription in ProjectAnalyticsClient.tsx.
+const EMAIL_TYPE_LABELS = {
+  ALL_READY_VIDEOS: 'All Ready Videos',
+  SELECTED_ITEMS_READY: 'Selected Items Ready',
+  SPECIFIC_ALBUM_READY: 'Specific Album Ready',
+  NEW_COMMENT: 'New Comment',
+  COMMENT_SUMMARY: 'Comment Summary',
+  PASSWORD: 'Project Password',
+  FEEDBACK_REMINDER: 'Feedback Reminder',
+} as const
+
+function emailTypeLabel(type: string) {
+  return EMAIL_TYPE_LABELS[type as keyof typeof EMAIL_TYPE_LABELS] ?? ('Specific Video & Version' as const)
+}
+
 function getDownloadDetails(value: unknown): {
   averageMbps: number | null
   bytesTransferred: number | null
@@ -397,21 +413,7 @@ export async function GET(
     const emailEvents = project.emailEvents.map(evt => ({
       id: evt.id,
       type: 'EMAIL' as const,
-      description: evt.type === 'ALL_READY_VIDEOS'
-        ? 'All Ready Videos'
-        : evt.type === 'SELECTED_ITEMS_READY'
-        ? 'Selected Items Ready'
-        : evt.type === 'SPECIFIC_ALBUM_READY'
-        ? 'Specific Album Ready'
-        : evt.type === 'NEW_COMMENT'
-        ? 'New Comment'
-        : evt.type === 'COMMENT_SUMMARY'
-        ? 'Comment Summary'
-        : evt.type === 'PASSWORD'
-        ? 'Project Password'
-        : evt.type === 'FEEDBACK_REMINDER'
-        ? 'Feedback Reminder'
-        : 'Specific Video & Version',
+      description: emailTypeLabel(evt.type),
       recipients: JSON.parse(evt.recipientEmails) as string[],
       videoName: evt.video?.name,
       versionLabel: evt.video?.versionLabel,
@@ -421,21 +423,7 @@ export async function GET(
     const emailOpenEvents = project.emailTracking.map(tracking => ({
       id: tracking.id,
       type: 'EMAIL_OPEN' as const,
-      description: tracking.type === 'ALL_READY_VIDEOS'
-        ? 'All Ready Videos'
-        : tracking.type === 'SELECTED_ITEMS_READY'
-        ? 'Selected Items Ready'
-        : tracking.type === 'SPECIFIC_ALBUM_READY'
-        ? 'Specific Album Ready'
-        : tracking.type === 'NEW_COMMENT'
-        ? 'New Comment'
-        : tracking.type === 'COMMENT_SUMMARY'
-        ? 'Comment Summary'
-        : tracking.type === 'PASSWORD'
-        ? 'Project Password'
-        : tracking.type === 'FEEDBACK_REMINDER'
-        ? 'Feedback Reminder'
-        : 'Specific Video & Version',
+      description: emailTypeLabel(tracking.type),
       recipientEmail: tracking.recipientEmail,
       videoName: tracking.video?.name,
       versionLabel: tracking.video?.versionLabel,
