@@ -5,6 +5,14 @@ All notable changes to ViTransfer-TVP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Unticking a preview resolution takes effect immediately** — the share page kept offering the removed resolution until a full re-encode finished, which first re-downloaded the original. Now the resolution is removed from each video right away, and nothing is re-encoded.
+- **Ticking a preview resolution no longer removes the others** — adding one took the video offline for the whole encode and left it with only the new resolution, and it also lost the timeline thumbnails. Now just the new resolution is encoded and added, and the video stays watchable throughout. Videos already affected need a Reprocess to get their other resolutions and timeline back.
+- **Running Jobs shows real progress for transcodes and cloud downloads** — the progress bar for a video stayed at 0% for the whole download and encode. It now moves with the work.
+
 ## [2.8.9] - 2026-12-08
 
 ### Added

@@ -524,11 +524,9 @@ function normalizeProcessing(
   onClear?: () => void,
 ): UnifiedJob {
   const isQueued = job.status === 'QUEUED'
-  const rawProgress = job.processingProgress ?? 0
-  const progressPercent = Math.min(
-    Math.round(rawProgress <= 1 ? rawProgress * 100 : rawProgress),
-    100,
-  )
+  // /api/running-jobs already rolls each version into a whole-number percent (0–100), so
+  // don't re-scale small values as fractions — that turned 1% into 100%.
+  const progressPercent = Math.min(Math.max(Math.round(job.processingProgress ?? 0), 0), 100)
   const phaseLabel = getProcessingPhaseLabel(job.processingPhase)
   const threadBadge =
     job.allocatedThreads && job.threadBudget

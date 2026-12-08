@@ -18,6 +18,7 @@ import {
   recalculateAndStoreProjectTotalBytes,
 } from '@/lib/project-total-bytes'
 import { cancelProjectJobs } from '@/lib/cancel-project-jobs'
+import { PROCESSING_PHASES } from '@/lib/video-processing-phase'
 import { z } from 'zod'
 export const runtime = 'nodejs'
 
@@ -160,9 +161,17 @@ export async function POST(
         if (!hasCustomThumbnail) rolesToDelete.push('THUMBNAIL')
       }
 
-      // Timeline + HLS files (always delete when doing full or targeted preview reprocessing,
-      // so a shrinking rendition set can't leave stale segments behind).
-      if (!thumbnailOnlyMode) {
+      // A targeted add (a resolution newly ticked in project settings) keeps the existing HLS
+      // bundle and timeline sprites: the worker encodes just the new rendition and merges it
+      // into the bundle, so the video stays playable at its current resolutions throughout.
+      // (Deleting them here used to leave the video unplayable for the whole encode, end with
+      // a bundle holding only the new resolution, and lose the sprites — targeted mode never
+      // regenerates them.) A full reprocess still clears everything first.
+      const keepPlayableBundle = targetedPreviewGeneration && video.status === 'READY' && video.hlsReady === true
+
+      // Timeline + HLS files (delete on a full reprocess so a shrinking rendition set can't
+      // leave stale segments behind; a targeted add merges instead — see above).
+      if (!thumbnailOnlyMode && !targetedPreviewGeneration) {
         if (stored.has('TIMELINE_VTT')) rolesToDelete.push('TIMELINE_VTT')
         if (stored.has('TIMELINE_SPRITES')) rolesToDelete.push('TIMELINE_SPRITES')
         if (stored.has('HLS_PLAYLIST')) rolesToDelete.push('HLS_PLAYLIST')
@@ -204,15 +213,22 @@ export async function POST(
         })
       }
 
-      // Reset video status
+      // Reset video status. A playable video getting a resolution added stays READY with a
+      // phase marker (shown as queued in Running Jobs) — same idiom as timeline-only regen.
       await prisma.video.update({
         where: { id: video.id },
-        data: {
-          status: 'QUEUED',
-          processingProgress: 0,
-          processingPhase: null,
-          processingError: null,
-        },
+        data: keepPlayableBundle
+          ? {
+              processingProgress: 0,
+              processingPhase: PROCESSING_PHASES.transcode,
+              processingError: null,
+            }
+          : {
+              status: 'QUEUED',
+              processingProgress: 0,
+              processingPhase: null,
+              processingError: null,
+            },
       })
 
       // Get original path from StoredFile

@@ -311,6 +311,15 @@ async function processHlsOnly(videoId: string, projectId: string) {
   const tempFiles: TempFiles = {}
   incrementActiveVideoJobs()
   try {
+    // The video stays READY, so without a phase marker Running Jobs wouldn't show the
+    // (possibly very long) download of the original at all.
+    if (isS3Mode()) {
+      await updateVideoRecord(
+        videoId,
+        { processingPhase: PROCESSING_PHASES.downloading, processingProgress: 0 },
+        { context: 'download-from-s3 (hls-only)', ignoreMissing: true }
+      )
+    }
     const videoInfo = await downloadAndValidateVideo(
       videoId,
       '',
@@ -366,11 +375,23 @@ async function processPreviewOnly(
   const tempFiles: TempFiles = {}
   const processingStart = Date.now()
 
+  // A playable, keyframe-aligned bundle gets just the requested renditions merged into it, and
+  // the video stays READY (watchable at its current resolutions) the whole time. Anything else
+  // — no bundle, or a legacy non-aligned one — is rebuilt from scratch with every selected
+  // resolution, so the result is never a bundle holding only the newly added one.
+  const existing = await prisma.video.findUnique({
+    where: { id: videoId },
+    select: { status: true, hlsReady: true, hlsVersion: true },
+  })
+  const merge = existing?.status === 'READY' && existing.hlsReady === true && existing.hlsVersion >= HLS_PACKAGE_VERSION
+
   incrementActiveVideoJobs()
   try {
     await updateVideoRecord(
       videoId,
-      { status: 'PROCESSING', processingPhase: null, processingProgress: 0 },
+      merge
+        ? { processingPhase: PROCESSING_PHASES.transcode, processingProgress: 0 }
+        : { status: 'PROCESSING', processingPhase: null, processingProgress: 0 },
       { context: 'starting preview-only generation', ignoreMissing: true }
     )
 
@@ -389,10 +410,13 @@ async function processPreviewOnly(
     )
 
     const settings = await fetchProcessingSettings(projectId, videoId)
-    const resolutions = filterRequestedResolutions(requestedPreviewResolutions, settings.resolutions)
+    // Merge: only the requested resolutions that are still selected (none left → nothing to
+    // add, the bundle is already right). Rebuild: every selected resolution.
+    const resolutions = merge
+      ? settings.resolutions.filter((r) => requestedPreviewResolutions.includes(r))
+      : settings.resolutions
 
-    // Re-encode the HLS renditions directly from the original to match the requested set.
-    let hlsReady = false
+    let hlsReady = merge
     if (resolutions.length > 0) {
       const result = await packageVideoHlsFromOriginal({
         videoId,
@@ -401,10 +425,12 @@ async function processPreviewOnly(
         metadata: videoInfo.metadata,
         resolutions,
         tempFiles,
+        merge,
         shouldSkipResolution: async (resolution) =>
-          !(await isPreviewResolutionStillRequested(projectId, requestedPreviewResolutions, resolution)),
+          !(await isPreviewResolutionStillRequested(projectId, merge ? requestedPreviewResolutions : undefined, resolution)),
       })
-      hlsReady = result.ready
+      // A merge whose renditions were all cancelled left the existing bundle untouched.
+      hlsReady = result.ready || merge
     }
 
     await updateVideoRecord(

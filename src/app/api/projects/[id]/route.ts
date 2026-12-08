@@ -23,7 +23,7 @@ import {
   getStoragePathBasename,
   replaceStoredStoragePathPrefix,
 } from '@/lib/project-storage-paths'
-import { HLS_PACKAGE_VERSION } from '@/lib/video-stream-url'
+import { pruneHlsRenditions, resolutionToHlsLabel } from '@/lib/hls-master'
 import { cancelProjectJobs, cancelProjectPreviewResolutionJobs } from '@/lib/cancel-project-jobs'
 import { deleteProjectPreviews } from '@/lib/delete-project-previews'
 import { recalculateAndStoreProjectDiskBytes, recalculateAndStoreProjectPreviewBytes, recalculateAndStoreProjectTotalBytes } from '@/lib/project-total-bytes'
@@ -1043,7 +1043,7 @@ export async function PATCH(
 
           const projectVideos = await prisma.video.findMany({
             where: { projectId: project.id },
-            select: { id: true, hlsReady: true, hlsVersion: true },
+            select: { id: true, hlsReady: true },
           })
           const videoIds = projectVideos.map((v) => v.id)
 
@@ -1056,20 +1056,23 @@ export async function PATCH(
             await Promise.allSettled(removedStored.map((f) => deleteFile(f.storagePath).catch(() => {})))
             await deleteStoredFilesByCriteria({ entityType: 'VIDEO', entityIds: videoIds, fileRoles: removedRoles })
 
-            // 2) Make HLS match. For ABR-ready (keyframe-aligned) bundles, repackage from the
-            //    remaining previews — a cheap `-c copy` remux (the packager wipes hls/ first),
-            //    so the master drops the removed rendition. For legacy non-aligned bundles,
-            //    just delete the bundle: repackaging would falsely stamp it ABR-ready, and it
-            //    rebuilds correctly on the next full reprocess.
-            const videoQueue = getVideoQueue()
+            // 2) Make HLS match by dropping the removed renditions from each bundle in place:
+            //    rewrite master.m3u8 without them and delete their folders. The share page
+            //    stops offering the resolution immediately, and nothing is re-encoded — this
+            //    used to queue a full re-encode, which re-downloaded the original and kept
+            //    serving the old master (removed rendition included) until it finished.
+            //    A bundle made only of removed renditions is left playable; the encode queued
+            //    for the newly added resolution replaces it when it merges.
+            const removedLabels = removedPreviewResolutions.map((r) => resolutionToHlsLabel(r))
             for (const v of projectVideos) {
               if (!v.hlsReady) continue
-              if (v.hlsVersion >= HLS_PACKAGE_VERSION) {
-                await videoQueue.add('process-video', { videoId: v.id, projectId: project.id, storagePath: '', hlsOnly: true }).catch(() => {})
-              } else {
-                await deleteDirectory(buildVideoHlsStorageRoot(project.id, v.id)).catch(() => {})
-                await deleteStoredFilesByCriteria({ entityType: 'VIDEO', entityIds: [v.id], fileRoles: ['HLS_PLAYLIST', 'HLS_SEGMENTS'] })
-                await prisma.video.update({ where: { id: v.id }, data: { hlsReady: false, hlsVersion: 0 } }).catch(() => {})
+              const result = await pruneHlsRenditions(buildVideoHlsStorageRoot(project.id, v.id), removedLabels)
+                .catch((err) => {
+                  console.error(`[PROJECT UPDATE] Failed to prune HLS renditions for video ${v.id}:`, err)
+                  return null
+                })
+              if (result?.skipped === 'would-empty') {
+                console.log(`[PROJECT UPDATE] Video ${v.id}: kept its only HLS rendition(s) until the new resolution is encoded`)
               }
             }
 

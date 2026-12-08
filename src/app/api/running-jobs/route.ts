@@ -285,9 +285,17 @@ export async function GET(request: NextRequest) {
         const status: 'QUEUED' | 'PROCESSING' =
           transcodeStatus === 'PROCESSING' || assetActive > 0 ? 'PROCESSING' : 'QUEUED'
 
+        // The worker writes in-flight progress as a 0–1 fraction (download, each encode, sprites);
+        // only terminal resets use 0/100. Dividing the fraction by 100 again pinned the bar at
+        // 0% for the whole job. Same ≤1-is-a-fraction rule as RunningJobsBell/VideoList.
+        const rawTranscodeProgress = video.processingProgress ?? 0
+        const transcodeFraction = Math.min(
+          Math.max(rawTranscodeProgress <= 1 ? rawTranscodeProgress : rawTranscodeProgress / 100, 0),
+          1,
+        )
         const totalUnits = (transcodeInWave ? 1 : 0) + assetTotal
         const doneUnits =
-          (transcodeInWave && transcodeStatus === 'PROCESSING' ? (video.processingProgress ?? 0) / 100 : 0) + assetDone
+          (transcodeInWave && transcodeStatus === 'PROCESSING' ? transcodeFraction : 0) + assetDone
         const processingProgress = status === 'QUEUED' || totalUnits === 0
           ? 0
           : Math.round((doneUnits / totalUnits) * 100)

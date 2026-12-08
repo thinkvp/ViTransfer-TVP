@@ -13,6 +13,7 @@ import {
   buildVideoAssetHlsStorageRoot,
 } from '@/lib/project-storage-paths'
 import { registerStoredFile, registerStoredFiles } from '@/lib/stored-file'
+import { buildHlsMaster, parseHlsMasterVariants, readStoredHlsMaster, resolutionToHlsLabel, type HlsMasterVariant } from '@/lib/hls-master'
 import fs from 'fs'
 import path from 'path'
 import { TEMP_DIR } from './cleanup'
@@ -639,10 +640,6 @@ function estimateBandwidthFallback(label: string): number {
 }
 
 /** Map a preview resolution setting to its HLS folder label. */
-function resolutionToHlsLabel(resolution: string): string {
-  return resolution === '1080p' ? '1080' : resolution === '480p' ? '480' : '720'
-}
-
 type HlsVariant = { label: string; bandwidth: number; width: number; height: number }
 
 /**
@@ -661,6 +658,8 @@ async function encodeHlsRenditionFromOriginal(params: {
   tempDir: string
   onProgress?: (progress: number) => void | Promise<void>
   shouldAbort?: () => Promise<boolean>
+  /** Clear `{hlsRoot}/{label}/` just before uploading (merge mode re-encoding a present label). */
+  replaceExisting?: boolean
 }): Promise<{ variant: HlsVariant; uploadedPaths: string[] }> {
   const { originalLocalPath, hlsRoot, label, width, height, durationSeconds, tempDir } = params
 
@@ -677,6 +676,11 @@ async function encodeHlsRenditionFromOriginal(params: {
     onProgress: params.onProgress,
     shouldAbort: params.shouldAbort,
   })
+
+  // Only now that the encode succeeded: drop a previous copy of this rendition so a changed
+  // segment count can't leave stale segments behind. (Doing it before the encode would break
+  // playback of that rendition for the whole encode, or for good if the encode is cancelled.)
+  if (params.replaceExisting) await deleteDirectory(`${hlsRoot}/${label}`).catch(() => {})
 
   // Upload every produced file (index.m3u8, init.mp4, seg-*.m4s) and tally bytes for bandwidth.
   // Bounded-concurrency: a partial bundle from a mid-batch failure is caught by the
@@ -701,28 +705,27 @@ async function encodeHlsRenditionFromOriginal(params: {
   }
 }
 
+function hlsVariantToMasterEntry(v: HlsVariant): HlsMasterVariant {
+  const res = v.width > 0 && v.height > 0 ? `,RESOLUTION=${v.width}x${v.height}` : ''
+  return { inf: `#EXT-X-STREAM-INF:BANDWIDTH=${v.bandwidth}${res}`, label: v.label }
+}
+
 /**
- * Write the master playlist for `variants`, upload it, verify the whole bundle is present,
+ * Write the master playlist for `entries`, upload it, verify the whole bundle is present,
  * then register HLS_PLAYLIST/HLS_SEGMENTS. Shared by the video and asset packagers.
  */
 async function finalizeHlsMaster(params: {
   entityType: EntityType
   entityId: string
   hlsRoot: string
-  variants: HlsVariant[]
+  entries: HlsMasterVariant[]
   uploadedPaths: string[]
   tempDir: string
 }): Promise<void> {
-  const { entityType, entityId, hlsRoot, variants, uploadedPaths, tempDir } = params
+  const { entityType, entityId, hlsRoot, entries, uploadedPaths, tempDir } = params
 
-  const masterLines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS']
-  for (const v of variants) {
-    const res = v.width > 0 && v.height > 0 ? `,RESOLUTION=${v.width}x${v.height}` : ''
-    masterLines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${v.bandwidth}${res}`)
-    masterLines.push(`${v.label}/index.m3u8`)
-  }
   const tempMasterPath = path.join(tempDir, 'master.m3u8')
-  await fs.promises.writeFile(tempMasterPath, masterLines.join('\n') + '\n', 'utf-8')
+  await fs.promises.writeFile(tempMasterPath, buildHlsMaster(entries), 'utf-8')
 
   const masterPath = `${hlsRoot}/master.m3u8`
   await moveTempFileToLogicalStorage(tempMasterPath, masterPath)
@@ -752,8 +755,15 @@ export async function packageVideoHlsFromOriginal(params: {
   tempFiles: TempFiles
   /** Skip a resolution that's been deselected from project settings mid-processing. */
   shouldSkipResolution?: (resolution: Resolution) => Promise<boolean>
+  /**
+   * Add `resolutions` to the existing (keyframe-aligned) bundle instead of rebuilding it:
+   * the other renditions are kept as they are, minus any no longer selected in project
+   * settings. Only safe when the stored bundle is at the current HLS_PACKAGE_VERSION.
+   */
+  merge?: boolean
 }): Promise<{ ready: boolean }> {
   const { videoId, projectId, originalLocalPath, metadata, resolutions, tempFiles } = params
+  const merge = params.merge === true
 
   const hlsRoot = buildVideoHlsStorageRoot(projectId, videoId)
   const tempDir = path.join(TEMP_DIR, `${videoId}-hls`)
@@ -761,7 +771,8 @@ export async function packageVideoHlsFromOriginal(params: {
   await fs.promises.mkdir(tempDir, { recursive: true })
 
   // Clean slate: drop any previous bundle so a shrunk rendition set can't leave stale segments.
-  await deleteDirectory(hlsRoot).catch(() => {})
+  // A merge keeps it — the existing renditions stay playable while the new one encodes.
+  if (!merge) await deleteDirectory(hlsRoot).catch(() => {})
 
   const duration = metadata.duration && metadata.duration > 0 ? metadata.duration : 0
   const variants: HlsVariant[] = []
@@ -793,6 +804,7 @@ export async function packageVideoHlsFromOriginal(params: {
         shouldAbort: params.shouldSkipResolution
           ? () => params.shouldSkipResolution!(resolution)
           : undefined,
+        replaceExisting: merge,
         onProgress: async (progress) => {
           const now = Date.now()
           if (progressWriteInFlight || (now - lastProgressUpdate < 3000 && progress < 1)) return
@@ -824,7 +836,29 @@ export async function packageVideoHlsFromOriginal(params: {
 
   if (variants.length === 0) return { ready: false }
 
-  await finalizeHlsMaster({ entityType: 'VIDEO', entityId: videoId, hlsRoot, variants, uploadedPaths, tempDir })
+  let entries = variants.map(hlsVariantToMasterEntry)
+  let droppedLabels: string[] = []
+  if (merge) {
+    // Settings are read now, after the encode, so a resolution unticked meanwhile is dropped.
+    const selectedLabels = (await fetchProjectPreviewResolutions(projectId)).map(resolutionToHlsLabel)
+    const newLabels = new Set(entries.map((e) => e.label))
+    const existingMaster = await readStoredHlsMaster(hlsRoot)
+    const existing = existingMaster ? parseHlsMasterVariants(existingMaster) : []
+    const others = existing.filter((e) => !newLabels.has(e.label))
+    droppedLabels = others.filter((e) => !selectedLabels.includes(e.label)).map((e) => e.label)
+    // Same rendition order a full encode writes: the project's resolution order.
+    const rank = (label: string) => {
+      const i = selectedLabels.indexOf(label)
+      return i === -1 ? selectedLabels.length : i
+    }
+    entries = [...entries, ...others.filter((e) => selectedLabels.includes(e.label))]
+      .sort((a, b) => rank(a.label) - rank(b.label))
+  }
+
+  await finalizeHlsMaster({ entityType: 'VIDEO', entityId: videoId, hlsRoot, entries, uploadedPaths, tempDir })
+
+  // Master no longer references these — reclaim their segments.
+  await Promise.allSettled(droppedLabels.map((label) => deleteDirectory(`${hlsRoot}/${label}`)))
   return { ready: true }
 }
 
@@ -882,7 +916,7 @@ export async function packageAssetHlsFromOriginal(
       entityType: 'VIDEO_ASSET',
       entityId: assetId,
       hlsRoot,
-      variants: [variant],
+      entries: [hlsVariantToMasterEntry(variant)],
       uploadedPaths,
       tempDir,
     })
