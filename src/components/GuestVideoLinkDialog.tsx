@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Link2Off } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { apiFetch } from '@/lib/api-client'
@@ -95,6 +95,8 @@ function GuestLinkDialog({
   const [expiresAt, setExpiresAt] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [expired, setExpired] = useState(false)
+  // Server said guest sharing is turned off for this item (admin switch; stale share-page tab).
+  const [sharingDisabled, setSharingDisabled] = useState(false)
 
   useEffect(() => {
     if (!expiresAt) {
@@ -126,6 +128,12 @@ function GuestLinkDialog({
 
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
+      if ((data as any)?.code === 'sharing_disabled') {
+        setSharingDisabled(true)
+        setUrl(null)
+        setExpiresAt(null)
+        return
+      }
       throw new Error(String((data as any)?.error || 'Failed to update link'))
     }
 
@@ -174,8 +182,18 @@ function GuestLinkDialog({
     setCopied(false)
     setCheckedExisting(false)
     setMissing(false)
+    setSharingDisabled(false)
     try {
       const response = await authedFetch(`${endpoint}?${idsKey}`, { cache: 'no-store' })
+
+      if (response.status === 403) {
+        const data = await response.json().catch(() => ({}))
+        if ((data as any)?.code === 'sharing_disabled') {
+          setSharingDisabled(true)
+          setCheckedExisting(true)
+          return
+        }
+      }
 
       // 404 = no link for this item yet; any other failure is treated the same way so
       // the viewer can still generate one.
@@ -239,8 +257,19 @@ function GuestLinkDialog({
               </div>
             ) : null}
 
+            {sharingDisabled ? (
+              <div className="mt-3 flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-muted-foreground">
+                <Link2Off className="w-4 h-4 mt-0.5 shrink-0" />
+                <div className="text-sm">
+                  {isAdminView
+                    ? 'Guest sharing is turned off for this version. Turn it back on from the version settings in the project.'
+                    : 'Sharing is turned off for this version. Contact the producer if you need a link.'}
+                </div>
+              </div>
+            ) : null}
+
             <div className="mt-3 flex items-center gap-2">
-              {!url && checkedExisting && missing ? (
+              {!url && checkedExisting && missing && !sharingDisabled ? (
                 <Button type="button" variant="default" onClick={generate} disabled={generating || !idsKey}>
                   {generating ? 'Generating…' : `Generate ${text.noun}`}
                 </Button>

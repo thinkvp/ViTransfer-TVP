@@ -326,6 +326,7 @@ export async function GET(
         versionLabel: (video as any).versionLabel ? String((video as any).versionLabel) : undefined,
         isApproved: video.approved === true,
         allowApproval: video.allowApproval === true,
+        allowGuestLink: video.allowGuestLink !== false,
         isRevisionRequested: (video as any).revisionRequestedAt != null,
         createdAt: video.createdAt ? video.createdAt.toISOString() : undefined,
         approvedAt: video.approved && video.approvedAt ? video.approvedAt.toISOString() : undefined,

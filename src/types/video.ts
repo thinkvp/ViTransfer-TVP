@@ -30,6 +30,10 @@ export interface Video {
   codec?: string | null
   videoNotes?: string | null
   allowApproval?: boolean
+  // Admin "Guest sharing" switch: share-page users may create/use a view-only /gv link
+  allowGuestLink?: boolean
+  // Admin payload only: the current guest link for this version, if one was ever made
+  guestLink?: { urlPath: string; expiresAt: string } | null
   // Set when the client requested the next version (share-page "Reviewed" state)
   revisionRequestedAt?: string | null
   // Optional client feedback deadline (YYYY-MM-DD) — see src/lib/feedback-deadline.ts

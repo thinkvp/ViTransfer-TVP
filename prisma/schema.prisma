@@ -810,6 +810,11 @@ model Video {
   approvedAt DateTime?
   allowApproval Boolean @default(false)
 
+  // Whether share-page users may create / use a view-only guest link (/gv/...) for this
+  // version. Off = Share button hidden, link creation refused, existing links paused (the
+  // GuestVideoShareLink row is kept, so turning it back on revives it until it expires).
+  allowGuestLink Boolean @default(true)
+
   // Approval attribution (latest approve / latest unapprove only)
   approvedById          String?
   approvedByRecipientId String?

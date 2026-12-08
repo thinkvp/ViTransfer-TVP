@@ -72,6 +72,7 @@ async function requireGuestVideoLinkContext(
       name: true,
       version: true,
       versionLabel: true,
+      allowGuestLink: true,
     },
   })
 
@@ -81,6 +82,17 @@ async function requireGuestVideoLinkContext(
 
   if (video.status !== 'READY') {
     return { ok: false, response: NextResponse.json({ error: 'Video is not ready' }, { status: 409 }) }
+  }
+
+  // Per-version switch (admin "Guest sharing"). Applies to admins too: turn it back on to share.
+  if (video.allowGuestLink === false) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Sharing is turned off for this version.', code: 'sharing_disabled' },
+        { status: 403 }
+      ),
+    }
   }
 
   return {

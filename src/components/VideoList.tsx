@@ -7,7 +7,7 @@ import { Button } from './ui/button'
 import { Switch } from './ui/switch'
 import { InlineEdit } from './InlineEdit'
 import { Textarea } from './ui/textarea'
-import { Trash2, CheckCircle2, XCircle, Pencil, Check, ChevronDown, ChevronUp, Eye, Download, Captions, Loader2, FileClock, FileVideo, MoreHorizontal, Plus, CalendarPlus, CalendarClock, RotateCcw, History, RefreshCw, type LucideIcon } from 'lucide-react'
+import { Trash2, CheckCircle2, XCircle, Pencil, Check, ChevronDown, ChevronUp, Eye, Download, Captions, Loader2, FileClock, FileVideo, MoreHorizontal, Plus, CalendarPlus, CalendarClock, RotateCcw, History, RefreshCw, Copy, Link2Off, type LucideIcon } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { apiPost, apiPatch, apiDelete, apiFetch } from '@/lib/api-client'
 import { VideoAssetList } from './VideoAssetList'
@@ -65,6 +65,8 @@ export default function VideoList({
   const [deadlineEditValue, setDeadlineEditValue] = useState('')
   const [savingDeadlineId, setSavingDeadlineId] = useState<string | null>(null)
   const [savingAllowApprovalId, setSavingAllowApprovalId] = useState<string | null>(null)
+  const [savingAllowGuestLinkId, setSavingAllowGuestLinkId] = useState<string | null>(null)
+  const [pendingGuestSharingOffId, setPendingGuestSharingOffId] = useState<string | null>(null)
   const [savingRevisionRequestedId, setSavingRevisionRequestedId] = useState<string | null>(null)
   const [assetRefreshTrigger, setAssetRefreshTrigger] = useState(0)
   const [expandedVideoIds, setExpandedVideoIds] = useState<string[]>([])
@@ -226,6 +228,52 @@ export default function VideoList({
       setSavingAllowApprovalId(null)
     }
   }
+
+  const setAllowGuestLink = async (videoId: string, nextAllowGuestLink: boolean) => {
+    if (!effectiveCanManageAllowApproval) return
+    if (savingAllowGuestLinkId) return
+
+    const previous = videos.find(v => v.id === videoId)?.allowGuestLink
+    setSavingAllowGuestLinkId(videoId)
+    setVideos(prev => prev.map(v =>
+      v.id === videoId ? { ...v, allowGuestLink: nextAllowGuestLink } : v
+    ))
+
+    try {
+      await apiPatch(`/api/videos/${videoId}`, { allowGuestLink: nextAllowGuestLink })
+      onRefresh?.()
+    } catch {
+      setVideos(prev => prev.map(v =>
+        v.id === videoId ? { ...v, allowGuestLink: previous } : v
+      ))
+      toast.error('Failed to update guest sharing')
+    } finally {
+      setSavingAllowGuestLinkId(null)
+    }
+  }
+
+  // Turning sharing off while a guest link is live pauses that link, so confirm first.
+  const handleToggleAllowGuestLink = (videoId: string, nextAllowGuestLink: boolean) => {
+    const video = videos.find(v => v.id === videoId)
+    if (!nextAllowGuestLink && isGuestLinkActive(video?.guestLink)) {
+      setPendingGuestSharingOffId(videoId)
+      return
+    }
+    void setAllowGuestLink(videoId, nextAllowGuestLink)
+  }
+
+  const copyGuestLink = async (urlPath: string) => {
+    try {
+      await navigator.clipboard.writeText(new URL(urlPath, window.location.origin).toString())
+      toast.success('Guest link copied')
+    } catch {
+      toast.error('Could not copy the link')
+    }
+  }
+
+  const pendingGuestSharingOffVideo = pendingGuestSharingOffId
+    ? videos.find(v => v.id === pendingGuestSharingOffId) ?? null
+    : null
 
   const doGenerateSubtitles = async (videoId: string) => {
     if (generatingSubtitlesId) return
@@ -443,6 +491,8 @@ export default function VideoList({
         const approvedAt = (video as any).approvedAt as string | null | undefined
         const dueDate = isValidFeedbackDueDate(video.feedbackDueDate) ? (video.feedbackDueDate as string) : null
         const deadlineActive = Boolean(dueDate && latest && !video.approved && !revisionRequestedAt)
+        const guestSharingOn = video.allowGuestLink !== false
+        const guestLinkActive = isGuestLinkActive(video.guestLink)
         const deadlineState = deadlineActive && dueDate ? getFeedbackDeadlineStatus(dueDate) : null
 
         const subtitlesStatus = (video as any).transcriptionStatus as string | null | undefined
@@ -515,6 +565,11 @@ export default function VideoList({
                     >
                       {deadlineState?.status === 'overdue' ? `Overdue since ${formatFeedbackDueDate(dueDate)}` : `Due ${formatFeedbackDueDate(dueDate)}`}
                       {video.feedbackDueExtendedAt ? ' · Extended' : ''}
+                    </StatusPill>
+                  ) : null}
+                  {isReady && video.allowGuestLink === false ? (
+                    <StatusPill tone="muted" icon={Link2Off} title="Guest sharing is off: clients can't create a view-only link to this version">
+                      Sharing off
                     </StatusPill>
                   ) : null}
                   {!isExpanded && isReady && metaParts.length > 0 ? (
@@ -697,6 +752,43 @@ export default function VideoList({
                       </span>
                     </label>
                   )}
+                </PropertyRow>
+
+                <PropertyRow label="Guest sharing" alignTop={guestLinkActive || !guestSharingOn}>
+                  <div className="space-y-1">
+                    <label className="inline-flex items-center gap-2">
+                      <Switch
+                        checked={guestSharingOn}
+                        onCheckedChange={(checked) => handleToggleAllowGuestLink(video.id, Boolean(checked))}
+                        disabled={!isAdmin || !effectiveCanManageAllowApproval || savingAllowGuestLinkId === video.id}
+                        aria-label="Clients can share a view-only link to this version"
+                      />
+                      <span className={guestSharingOn ? 'text-foreground' : 'text-muted-foreground'}>
+                        {guestSharingOn ? 'Clients can share a view-only link' : 'Sharing is off'}
+                      </span>
+                    </label>
+                    {guestSharingOn && guestLinkActive && video.guestLink ? (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>Active guest link · expires {shortDate(video.guestLink.expiresAt)}</span>
+                        <button
+                          type="button"
+                          onClick={() => void copyGuestLink(video.guestLink!.urlPath)}
+                          className="inline-flex items-center gap-1 text-primary hover:underline underline-offset-2"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy link
+                        </button>
+                      </div>
+                    ) : null}
+                    {!guestSharingOn ? (
+                      <p className="text-xs text-muted-foreground">
+                        The Share button is hidden on the share page.
+                        {guestLinkActive && video.guestLink
+                          ? ` The guest link already sent is paused — it works again if you turn sharing back on before ${shortDate(video.guestLink.expiresAt)}.`
+                          : ' Any guest link already sent stays paused until you turn sharing back on.'}
+                      </p>
+                    ) : null}
+                  </div>
                 </PropertyRow>
 
                 <PropertyRow label="Feedback deadline">
@@ -889,6 +981,18 @@ export default function VideoList({
         onConfirm={confirmToggleApproval}
       />
       <ConfirmDialog
+        open={pendingGuestSharingOffId !== null}
+        onOpenChange={(v) => { if (!v) setPendingGuestSharingOffId(null) }}
+        title={`Turn off sharing for ${pendingGuestSharingOffVideo?.versionLabel || 'this version'}?`}
+        description={`Clients will no longer see a Share button for this version, and the guest link already sent out stops working straight away. Turn sharing back on${pendingGuestSharingOffVideo?.guestLink ? ` before ${shortDate(pendingGuestSharingOffVideo.guestLink.expiresAt)}` : ''} and it works again.`}
+        confirmLabel="Turn off sharing"
+        onConfirm={() => {
+          const videoId = pendingGuestSharingOffId!
+          setPendingGuestSharingOffId(null)
+          void setAllowGuestLink(videoId, false)
+        }}
+      />
+      <ConfirmDialog
         open={pendingSubtitlesRegenerateId !== null}
         onOpenChange={(v) => { if (!v) setPendingSubtitlesRegenerateId(null) }}
         title="Regenerate Subtitles?"
@@ -984,6 +1088,13 @@ function InlineAction({ icon: Icon, onClick, children }: { icon: LucideIcon; onC
       {children}
     </button>
   )
+}
+
+/** A guest link that still opens (not expired). Paused-by-switch links count: the switch is separate. */
+function isGuestLinkActive(link: { expiresAt: string } | null | undefined): boolean {
+  if (!link) return false
+  const ms = new Date(link.expiresAt).getTime()
+  return Number.isFinite(ms) && ms > Date.now()
 }
 
 /** "4 Nov", or "4 Nov 2025" outside the current year. */

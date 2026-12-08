@@ -920,6 +920,8 @@ export function CommentSectionView({
   const headerVideoNotes = String(headerVideo?.videoNotes || '').trim()
   const isHeaderVideoLocallyApproved = Boolean(headerVideo?.id && localApprovedVideoId === headerVideo.id)
   const approvalEnabledForHeaderVideo = Boolean(headerVideo?.allowApproval)
+  // Admin "Guest sharing" switch (defaults on; older payloads without the field count as on).
+  const guestSharingEnabledForHeaderVideo = headerVideo?.allowGuestLink !== false
   const headerVideoFileSizeBytes = parseVideoFileSize(headerVideo?.originalFileSize)
 
   // "Request Next Version" (client share page only, one-shot per version).
@@ -1263,7 +1265,7 @@ export function CommentSectionView({
                   <Info className="w-3.5 h-3.5" />
                 </Button>
               ) : null}
-              {showVideoActions ? (
+              {showVideoActions && guestSharingEnabledForHeaderVideo ? (
                 <>
                   <Button
                     type="button"

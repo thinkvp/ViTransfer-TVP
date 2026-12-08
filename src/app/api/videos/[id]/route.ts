@@ -203,7 +203,7 @@ export async function PATCH(
   try {
     const { id } = await params
     const body = await request.json()
-    const { approved, revisionRequested, name, versionLabel, videoNotes, allowApproval, autoGenerateSubtitles, feedbackDueDate, confirmed } = body
+    const { approved, revisionRequested, name, versionLabel, videoNotes, allowApproval, allowGuestLink, autoGenerateSubtitles, feedbackDueDate, confirmed } = body
 
     // Validate inputs
     if (approved !== undefined && typeof approved !== 'boolean') {
@@ -248,6 +248,13 @@ export async function PATCH(
       )
     }
 
+    if (allowGuestLink !== undefined && typeof allowGuestLink !== 'boolean') {
+      return NextResponse.json(
+        { error: 'Invalid request: allowGuestLink must be a boolean' },
+        { status: 400 }
+      )
+    }
+
     if (autoGenerateSubtitles !== undefined && typeof autoGenerateSubtitles !== 'boolean') {
       return NextResponse.json(
         { error: 'Invalid request: autoGenerateSubtitles must be a boolean' },
@@ -279,7 +286,7 @@ export async function PATCH(
     }
 
     // At least one field must be provided
-    if (approved === undefined && revisionRequested === undefined && name === undefined && versionLabel === undefined && videoNotes === undefined && allowApproval === undefined && autoGenerateSubtitles === undefined && feedbackDueDate === undefined) {
+    if (approved === undefined && revisionRequested === undefined && name === undefined && versionLabel === undefined && videoNotes === undefined && allowApproval === undefined && allowGuestLink === undefined && autoGenerateSubtitles === undefined && feedbackDueDate === undefined) {
       return NextResponse.json(
         { error: 'Invalid request: at least one field must be provided' },
         { status: 400 }
@@ -313,7 +320,7 @@ export async function PATCH(
     }
 
     // RBAC: conservative - any admin-side mutation requires Projects Full Control.
-    if (approved !== undefined || revisionRequested !== undefined || name !== undefined || versionLabel !== undefined || videoNotes !== undefined || allowApproval !== undefined || autoGenerateSubtitles !== undefined || feedbackDueDate !== undefined) {
+    if (approved !== undefined || revisionRequested !== undefined || name !== undefined || versionLabel !== undefined || videoNotes !== undefined || allowApproval !== undefined || allowGuestLink !== undefined || autoGenerateSubtitles !== undefined || feedbackDueDate !== undefined) {
       const forbidden = requireActionAccess(authResult, 'projectsFullControl')
       if (forbidden) return forbidden
     }
@@ -519,6 +526,10 @@ export async function PATCH(
 
     if (allowApproval !== undefined) {
       updateData.allowApproval = allowApproval
+    }
+
+    if (allowGuestLink !== undefined) {
+      updateData.allowGuestLink = allowGuestLink
     }
 
     if (autoGenerateSubtitles !== undefined) {

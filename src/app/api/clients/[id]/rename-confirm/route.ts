@@ -83,23 +83,39 @@ export async function POST(
       return NextResponse.json({ error: 'A rename is already in progress for this client' }, { status: 423 })
     }
 
+    // Client.name is globally unique (soft-deleted rows included). Check up front
+    // so the user gets a clear message instead of a raw Prisma P2002.
+    const nameConflict = await prisma.client.findFirst({
+      where: { name: newName, NOT: { id } },
+      select: { deletedAt: true },
+    })
+    if (nameConflict) {
+      return NextResponse.json(
+        {
+          error: nameConflict.deletedAt
+            ? `A deleted client named "${newName}" still exists. Choose a different name.`
+            : `A client named "${newName}" already exists. Move this client's projects to it instead of renaming.`,
+        },
+        { status: 409 },
+      )
+    }
+
     const oldPrefix = buildClientStorageRoot(trimmedOld)
     const newPrefix = buildClientStorageRoot(trimmedNew)
 
-    // Create the FolderRenameJob record
-    const renameJob = await prisma.folderRenameJob.create({
-      data: {
-        entityType: 'CLIENT',
-        entityId: id,
-        entityName: newName,
-        oldPrefix,
-        newPrefix,
-      },
-    })
-
-    // Update client name and sync companyName on linked projects immediately
-    // (storage paths are updated by the worker on completion)
-    await prisma.$transaction([
+    // Create the FolderRenameJob record and update the client name (plus companyName
+    // on linked projects) in one transaction. If the rename fails, no PENDING job is
+    // left behind to block future renames. Storage paths are updated by the worker.
+    const [renameJob] = await prisma.$transaction([
+      prisma.folderRenameJob.create({
+        data: {
+          entityType: 'CLIENT',
+          entityId: id,
+          entityName: newName,
+          oldPrefix,
+          newPrefix,
+        },
+      }),
       prisma.client.update({
         where: { id },
         data: { name: newName },
@@ -116,6 +132,9 @@ export async function POST(
 
     return NextResponse.json({ jobId: renameJob.id })
   } catch (err: any) {
+    if (err?.code === 'P2002') {
+      return NextResponse.json({ error: 'Client name already exists' }, { status: 409 })
+    }
     console.error('[client-rename-confirm]', err)
     return NextResponse.json({ error: err?.message || 'Unknown error' }, { status: 500 })
   }

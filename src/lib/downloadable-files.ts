@@ -13,6 +13,8 @@ export interface DownloadableFile {
   isApproved?: boolean
   /** Whether approval is enabled for this video version. */
   allowApproval?: boolean
+  /** Admin "Guest sharing" switch for this version (false = no Share button). */
+  allowGuestLink?: boolean
   /** Whether the client requested the next version of this video version ("Reviewed"). */
   isRevisionRequested?: boolean
   /** ISO timestamps for video versions: uploaded, approved, next version requested. */

@@ -259,6 +259,9 @@ export default function AssistantPage() {
   // Shared review state across turns
   const [clients, setClients] = useState<ClientOption[]>([])
   const [linkedProjectId, setLinkedProjectId] = useState<string | null>(null)
+  // The client the first proposal card created or used. The other card adopts it instead of
+  // creating a second client for the same company (the model can name it differently per card).
+  const [sharedClientId, setSharedClientId] = useState<string | null>(null)
   const [copyError, setCopyError] = useState('')
 
   const pollRunRef = useRef(0)
@@ -653,6 +656,7 @@ export default function AssistantPage() {
     pollRunRef.current++ // cancel any in-flight poll
     setTurns([])
     setLinkedProjectId(null)
+    setSharedClientId(null)
     setPrompt('')
     setAttachments([])
     setAttachError('')
@@ -974,8 +978,15 @@ export default function AssistantPage() {
                             attachments={turn.attachments}
                             currentUserId={user?.id ?? null}
                             updateTarget={turn.submitted.targetProject}
-                            onClientCreated={(client) => setClients((prev) => [...prev, client])}
-                            onProjectCreated={({ id }) => setLinkedProjectId(id)}
+                            sharedClientId={sharedClientId}
+                            onClientCreated={(client) => {
+                              setClients((prev) => [...prev, client])
+                              setSharedClientId(client.id)
+                            }}
+                            onProjectCreated={({ id, clientId }) => {
+                              setLinkedProjectId(id)
+                              setSharedClientId(clientId)
+                            }}
                           />
                         ) : (
                           <SupersededChip label="Project proposal" />
@@ -986,7 +997,11 @@ export default function AssistantPage() {
                           <SalesProposalCard
                             proposal={result.sales!}
                             clients={clients}
-                            onClientCreated={(client) => setClients((prev) => [...prev, client])}
+                            sharedClientId={sharedClientId}
+                            onClientCreated={(client) => {
+                              setClients((prev) => [...prev, client])
+                              setSharedClientId(client.id)
+                            }}
                             linkedProjectId={linkedProjectId}
                           />
                         ) : (

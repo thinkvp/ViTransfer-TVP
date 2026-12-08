@@ -108,6 +108,11 @@ export default function AdminSharePage() {
   const [uploadTransferItems, setUploadTransferItems] = useState<TransferItem[]>([])
   const [uploadTransferPanelVersion, setUploadTransferPanelVersion] = useState(0)
   const draftGuardRef = useRef<DraftNavigationGuard | null>(null)
+  // The ?video=/&version=/&t= deep link this page has already applied. A deep link opens
+  // its video once: the auto-select effect re-runs whenever the active video is cleared
+  // (e.g. opening an Uploads folder), and re-applying the URL there snapped the viewer
+  // straight back to the player. Keyed so a NEW deep link (in-app navigation) still applies.
+  const appliedDeepLinkRef = useRef<string | null>(null)
   // Set to the subtitle editor's discard-guard while editing (see effect below),
   // so sidebar/album/uploads navigation also prompts on unsaved subtitle edits.
   const subtitleGuardRef = useRef<(() => boolean) | null>(null)
@@ -1084,8 +1089,10 @@ export default function AdminSharePage() {
         let videoNameToUse: string | null = null
         let shouldOpenPlayer = false
 
-        if (urlVideoName && project.videosByName[urlVideoName]) {
-          // Deep link → open the player.
+        // Deep link → open the player, once per deep link (see appliedDeepLinkRef).
+        const deepLinkKey = urlVideoName ? `${urlVideoName}|${urlVersion ?? ''}|${urlTimestamp ?? ''}` : null
+        if (deepLinkKey && appliedDeepLinkRef.current !== deepLinkKey && urlVideoName && project.videosByName[urlVideoName]) {
+          appliedDeepLinkRef.current = deepLinkKey
           videoNameToUse = urlVideoName
           shouldOpenPlayer = true
         } else {

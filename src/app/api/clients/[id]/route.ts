@@ -166,6 +166,25 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const newClientStorageRoot = trimmedName ? buildClientStorageRoot(trimmedName) : oldClientStorageRoot
     const clientRenamePlanned = Boolean(trimmedName) && trimmedName !== String(existing.name || '').trim()
 
+    // Client.name is globally unique (soft-deleted rows included). Reject a taken
+    // name before the S3 confirmation modal or a local folder move happens.
+    if (clientRenamePlanned) {
+      const nameConflict = await prisma.client.findFirst({
+        where: { name: trimmedName, NOT: { id } },
+        select: { deletedAt: true },
+      })
+      if (nameConflict) {
+        return NextResponse.json(
+          {
+            error: nameConflict.deletedAt
+              ? `A deleted client named "${trimmedName}" still exists. Choose a different name.`
+              : `A client named "${trimmedName}" already exists. Move this client's projects to it instead of renaming.`,
+          },
+          { status: 409 },
+        )
+      }
+    }
+
     // In S3 mode, a client rename is a very heavy background operation (it copies all
     // projects' data). Return 202 to prompt the user to confirm via the warning modal.
     if (clientRenamePlanned && isS3Mode()) {

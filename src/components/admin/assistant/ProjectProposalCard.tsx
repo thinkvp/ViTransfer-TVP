@@ -41,6 +41,8 @@ interface ProjectProposalCardProps {
    * schedule if there isn't one, and the attachments.
    */
   updateTarget?: { id: string; title: string } | null
+  /** A client the sales card already created this chat; adopted while this card still proposes a new one */
+  sharedClientId?: string | null
   onClientCreated: (client: ClientOption) => void
   onProjectCreated: (project: { id: string; clientId: string }) => void
 }
@@ -51,6 +53,7 @@ export function ProjectProposalCard({
   attachments,
   currentUserId,
   updateTarget,
+  sharedClientId,
   onClientCreated,
   onProjectCreated,
 }: ProjectProposalCardProps) {
@@ -60,6 +63,12 @@ export function ProjectProposalCard({
   const [startDate, setStartDate] = useState(proposal.startDate ?? '')
   const [clientChoice, setClientChoice] = useState<ClientChoice>(() => initialClientChoice(proposal.client, clients))
   const [recipients, setRecipients] = useState<ResolvedRecipient[]>(proposal.recipients)
+  // If the sales card created the client first, use it rather than creating a duplicate.
+  const [adoptedClientId, setAdoptedClientId] = useState<string | null>(sharedClientId ?? null) // only react to changes after mount, not a client from an earlier turn
+  if (sharedClientId && sharedClientId !== adoptedClientId) {
+    setAdoptedClientId(sharedClientId)
+    if (clientChoice.mode === 'new') setClientChoice({ mode: 'existing', clientId: sharedClientId })
+  }
   const [keyDates, setKeyDates] = useState(proposal.keyDates)
   // Opt-in: a shoot date in the brief shouldn't silently build a whole template schedule.
   // The anchor date stays pre-filled below, so turning it on is one click.

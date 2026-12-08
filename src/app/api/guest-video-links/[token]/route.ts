@@ -25,6 +25,7 @@ function isExpired(expiresAt: Date): boolean {
  * - token is unknown
  * - token expired
  * - project is CLOSED
+ * - guest sharing is turned off for the version (link is paused, not deleted)
  */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const rateLimitResult = await rateLimit(
@@ -61,6 +62,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           duration: true,
           timelinePreviewsReady: true,
           hlsVersion: true,
+          allowGuestLink: true,
         },
       },
     },
@@ -83,7 +85,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
 
-  if (!link.video || link.video.projectId !== link.project.id || link.video.status !== 'READY') {
+  // Paused by the admin "Guest sharing" switch: same 404 as an unknown token.
+  if (!link.video || link.video.projectId !== link.project.id || link.video.status !== 'READY' || link.video.allowGuestLink === false) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
 

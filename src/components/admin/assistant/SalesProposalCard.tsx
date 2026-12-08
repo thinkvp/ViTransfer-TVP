@@ -35,13 +35,23 @@ interface SalesProposalCardProps {
   onClientCreated: (client: ClientOption) => void
   /** Set once the project card has created its project — links the documents to it */
   linkedProjectId: string | null
+  /** The client the project card created or used this chat; adopted so both share one client */
+  sharedClientId?: string | null
   /** When set, this card revises an existing quote/invoice (PATCH) instead of creating */
   updateTarget?: UpdateTarget | null
 }
 
-export function SalesProposalCard({ proposal, clients, onClientCreated, linkedProjectId, updateTarget }: SalesProposalCardProps) {
+export function SalesProposalCard({ proposal, clients, onClientCreated, linkedProjectId, sharedClientId, updateTarget }: SalesProposalCardProps) {
   const [docType, setDocType] = useState<SalesProposal['docType']>(proposal.docType)
   const [clientChoice, setClientChoice] = useState<ClientChoice>(() => initialClientChoice(proposal.client, clients))
+  // Use the project card's client rather than creating a second one for the same company.
+  // A document linked to the project must carry the project's client, so a linked card adopts
+  // it even over an existing-client pick; an unlinked one only replaces a proposed new client.
+  const [adoptedClientId, setAdoptedClientId] = useState<string | null>(sharedClientId ?? null) // only react to changes after mount, not a client from an earlier turn
+  if (updateTarget == null && sharedClientId && sharedClientId !== adoptedClientId) {
+    setAdoptedClientId(sharedClientId)
+    if (linkedProjectId || clientChoice.mode === 'new') setClientChoice({ mode: 'existing', clientId: sharedClientId })
+  }
   const [issueDate, setIssueDate] = useState(proposal.issueDate)
   const [validUntil, setValidUntil] = useState(proposal.validUntil ?? '')
   const [dueDate, setDueDate] = useState(proposal.dueDate ?? '')

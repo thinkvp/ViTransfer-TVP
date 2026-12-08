@@ -5,11 +5,26 @@ All notable changes to ViTransfer-TVP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.8.9] - 2026-12-08
+
+### Added
+
+- **Guest sharing can be turned off per video version** — each version now has a "Guest sharing" switch (on by default) next to Client approval. Turning it off hides the Share button on the client share page and pauses any view-only guest link already sent; turning it back on revives that link until it expires. The version settings also show the active guest link's expiry with a Copy link shortcut.
+  **Schema migration:** `20261208000000_video_allow_guest_link`
 
 ### Changed
 
 - **Send Notification lists videos and albums alphabetically** — the video and album pickers in the Send Notification dialog were in upload order, which made long projects hard to scan. They now sort A–Z, with numbers in natural order ("clip 2" before "clip 10").
+
+### Fixed
+
+- **Opening an Uploads folder from a video opened via a link now works** — on a share page reached from a link to a specific video (such as a notification), clicking an Uploads folder in the sidebar snapped straight back to that video every time. The link now opens its video once, on arrival, and normal navigation takes over from there.
+- **The AI assistant no longer creates the same client twice** — when one reply proposed both a project and an invoice for a new client, each card created its own client, and the model could name them differently (e.g. "Mitsogo Inc." and "Hexnode | Mitsogo Inc."). Once either card creates or picks the client, the other card now switches to it. An invoice linked to the new project always uses the project's client.
+- **Renaming a client to a name that's already taken now says so** — the rename failed with a raw database error, and in S3 mode it left a stuck "pending" folder-rename job that blocked any later rename of that client. You now get a clear message saying another client (or a deleted one) already has that name. A stuck job from an earlier failure can be cancelled from Running Jobs.
+
+### Security
+
+- **Dependency security update** — the file-pattern matching library used when building ZIP downloads (minimatch) was updated to fix a high-severity advisory. No configuration changes are needed.
 
 ## [2.8.8] - 2026-11-29
 

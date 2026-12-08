@@ -2953,7 +2953,8 @@ export function ShareFilesBrowser({
       !isAdmin && onRequestNextVersion && !approved && !isViewOnly && hero === latest && latest.videoId && !latest.isRevisionRequested
     )
     const latestFeedbackCount = latest.feedbackCount ?? 0
-    const canShare = Boolean(projectId && hero.videoId)
+    // Hidden when the admin turned Guest sharing off for this version.
+    const canShare = Boolean(projectId && hero.videoId && hero.allowGuestLink !== false)
     const anyApprovable = !approved && versions.some(isVersionApprovable)
     let note: { icon: typeof Info; text: string } | null = null
     if (approved) {

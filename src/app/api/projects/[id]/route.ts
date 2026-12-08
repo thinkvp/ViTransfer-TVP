@@ -173,6 +173,9 @@ export async function GET(
           },
           videos: {
             orderBy: { version: 'desc' },
+            // At most one row per version (unique projectId+videoId). Drives the admin
+            // "Guest sharing" row's active-link line.
+            include: { guestVideoShareLinks: { select: { token: true, expiresAt: true }, take: 1 } },
           },
           ...(includeComments
             ? {
@@ -317,7 +320,8 @@ export async function GET(
       totalBytes: asNumberBigInt((project as any).totalBytes),
       previewBytes: asNumberBigInt((project as any).previewBytes),
       diskBytes: (project as any).diskBytes == null ? null : asNumberBigInt((project as any).diskBytes),
-      videos: await Promise.all(project.videos.map(async (video: any) => {
+      videos: await Promise.all(project.videos.map(async ({ guestVideoShareLinks, ...video }: any) => {
+        const guestLinkRow = guestVideoShareLinks?.[0] ?? null
         const [origFile, previews] = await Promise.all([
           getStoredFileRecords('VIDEO', [video.id], { fileRoles: ['ORIGINAL'], select: { fileSize: true, fileName: true } }).then(r => r[0] ?? null),
           getStoredFileRecords('VIDEO', [video.id], { fileRoles: ['PREVIEW_480', 'PREVIEW_720', 'PREVIEW_1080', 'THUMBNAIL', 'ORIGINAL', 'SUBTITLES_VTT', 'WAVEFORM_PEAKS'], select: { fileRole: true, updatedAt: true } }),
@@ -341,6 +345,9 @@ export async function GET(
           originalStoragePath: previewSet.has('ORIGINAL'),   // boolean for admin share page
           hasSubtitles: previewSet.has('SUBTITLES_VTT'),
           hasWaveformPeaks: previewSet.has('WAVEFORM_PEAKS'),
+          guestLink: guestLinkRow
+            ? { urlPath: `/gv/${guestLinkRow.token}`, expiresAt: guestLinkRow.expiresAt.toISOString() }
+            : null,
         }
       })),
       comments: sanitizedComments,
