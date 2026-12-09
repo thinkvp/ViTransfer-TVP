@@ -10,7 +10,7 @@ import { parseSrt } from '@/lib/subtitles'
 type ProjectStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'IN_REVIEW' | 'REVIEWED' | 'ON_HOLD' | 'APPROVED' | 'CLOSED'
 import { Button } from './ui/button'
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, MessageSquare, Rewind, FastForward, Download, Settings, Loader2, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
-import { cn, formatTimestamp } from '@/lib/utils'
+import { cn, formatFileSize, formatTimestamp } from '@/lib/utils'
 import { timecodeToSeconds, secondsToTimecode } from '@/lib/timecode'
 import { commentHtmlToPreviewText } from '@/lib/comment-plain-text'
 import { InitialsAvatar } from '@/components/InitialsAvatar'
@@ -25,6 +25,15 @@ import {
 } from './ui/dialog'
 
 const DEFAULT_ASPECT_RATIO = 16 / 9
+
+/** What the share page can download for one approved video (see onDownloadApprovedVideo). */
+export interface ApprovedDownloadInfo {
+  videoBytes: number
+  /** Extra files (assets) delivered alongside the video. */
+  extrasCount: number
+  /** Video plus extras, in bytes. */
+  totalBytes: number
+}
 
 function formatTimestampForDuration(seconds: number, durationSeconds: number): string {
   const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0
@@ -132,6 +141,14 @@ interface VideoPlayerProps {
   // instead of opening the asset-download modal.
   onCloseVideo?: () => void
 
+  // Optional (share page): downloads an approved video straight from the player's
+  // Download button — 'everything' adds the extras delivered with it. Resolves false
+  // when the page can't find the file, in which case the button falls back to the
+  // Files browser (onCloseVideo). approvedDownloadInfo (keyed by video id) decides
+  // whether the button offers a Video only / Video + extras menu.
+  onDownloadApprovedVideo?: (videoId: string, scope: 'video' | 'everything') => Promise<boolean>
+  approvedDownloadInfo?: Record<string, ApprovedDownloadInfo>
+
   // Optional: invoked when the <video> element fails to load its source (e.g. an
   // expired stream token). The parent can re-mint tokens and feed back fresh URLs.
   // Fired at most once per failed source until a subsequent load succeeds.
@@ -180,6 +197,8 @@ export default function VideoPlayer({
   useFullTimecode = false, // Default to duration mode
   showTimeDisplayToggle = false, // Default: hide the toggle (admin view)
   onCloseVideo,
+  onDownloadApprovedVideo,
+  approvedDownloadInfo,
   onStreamError,
   onEnterSubtitleEditMode,
   isEditingSubtitles,
@@ -319,6 +338,11 @@ export default function VideoPlayer({
   const [isBuffering, setIsBuffering] = useState(false)
   const desktopQualityControlsRef = useRef<HTMLDivElement>(null)
   const mobileQualityControlsRef = useRef<HTMLDivElement>(null)
+
+  // Approved-video download menu (Video only / Video + extras)
+  const [showDownloadMenu, setShowDownloadMenu] = useState(false)
+  const desktopDownloadControlsRef = useRef<HTMLDivElement>(null)
+  const mobileDownloadControlsRef = useRef<HTMLDivElement>(null)
 
   // Subtitles (CC) state — auto-generated Whisper captions rendered via a native
   // <track>. Enabled state persists per device.
@@ -1448,16 +1472,45 @@ export default function VideoPlayer({
   const isProjectApproved = projectStatus === 'APPROVED'
   const approvedDownloadUrl = selectedVideo?.downloadUrl as string | null | undefined
   const canShowApprovedDownload =
-    !hideDownloadButton && !isAdmin && !isGuest && isVideoApproved && Boolean(approvedDownloadUrl)
+    !hideDownloadButton && !isAdmin && !isGuest && isVideoApproved
+    && (Boolean(onDownloadApprovedVideo) || Boolean(approvedDownloadUrl))
+  const approvedDownload = selectedVideo?.id ? approvedDownloadInfo?.[String(selectedVideo.id)] : undefined
+  const approvedHasExtras = Boolean(onDownloadApprovedVideo && approvedDownload && approvedDownload.extrasCount > 0)
 
   const approvedVideoName = String(selectedVideo?.name || 'Video')
   const approvedVideoVersionLabel = String(selectedVideo?.versionLabel || selectedVideo?.version || '')
+
+  const runApprovedDownload = async (scope: 'video' | 'everything') => {
+    setShowDownloadMenu(false)
+    const video = selectedVideo
+    if (!video?.id || !onDownloadApprovedVideo) return
+    const handled = await onDownloadApprovedVideo(String(video.id), scope).catch(() => false)
+    if (!handled) routeToFilesForDownload()
+  }
 
   const handleApprovedDownloadClick = async () => {
     const video = selectedVideo
     if (!video?.id) return
 
-    // Share view: route users back to the Files browser.
+    // Share page: download from here — a menu when there are extras to choose from.
+    if (onDownloadApprovedVideo && approvedDownload) {
+      if (approvedHasExtras) {
+        setShowDownloadMenu((open) => !open)
+        return
+      }
+      await runApprovedDownload('video')
+      return
+    }
+
+    routeToFilesForDownload()
+  }
+
+  // Fallback when the player can't download directly: send share viewers to the
+  // video's folder in the Files browser, where the downloads live.
+  const routeToFilesForDownload = () => {
+    const video = selectedVideo
+    if (!video?.id) return
+
     if (!isAdmin && !isGuest) {
       window.dispatchEvent(new CustomEvent('requestExitVideoFullscreen'))
 
@@ -1482,6 +1535,74 @@ export default function VideoPlayer({
 
     // Always show the modal so clients can clearly choose video-only vs assets.
     setShowApprovedDownloadOptions(true)
+  }
+
+  // Blue Download button (sits left of fullscreen). With extras it opens a small menu
+  // above the controls; inline (not portalled) so it also works in element fullscreen.
+  const renderApprovedDownloadControl = (layout: 'desktop' | 'mobile') => {
+    if (!canShowApprovedDownload) return null
+    const sizeLabel = (bytes: number | undefined) => (bytes && bytes > 0 ? formatFileSize(bytes) : null)
+    const itemCls = 'w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex flex-col'
+    return (
+      <div
+        ref={layout === 'desktop' ? desktopDownloadControlsRef : mobileDownloadControlsRef}
+        className="relative"
+      >
+        {layout === 'desktop' ? (
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            aria-label="Download approved video"
+            title="Download approved video"
+            aria-haspopup={approvedHasExtras ? 'menu' : undefined}
+            aria-expanded={approvedHasExtras ? showDownloadMenu : undefined}
+            onClick={() => void handleApprovedDownloadClick()}
+          >
+            <Download className="w-4 h-4" />
+            Download
+            {approvedHasExtras ? <ChevronDown className="w-3.5 h-3.5 -ml-0.5" /> : null}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="default"
+            size="icon"
+            aria-label="Download approved video"
+            title="Download approved video"
+            aria-haspopup={approvedHasExtras ? 'menu' : undefined}
+            aria-expanded={approvedHasExtras ? showDownloadMenu : undefined}
+            className="h-8 w-8"
+            onClick={() => void handleApprovedDownloadClick()}
+          >
+            <Download className="w-4 h-4" />
+          </Button>
+        )}
+
+        {showDownloadMenu && approvedHasExtras && approvedDownload ? (
+          <div
+            role="menu"
+            className="absolute bottom-full right-0 mb-2 z-20 rounded-md border border-border bg-card shadow-elevation-sm py-1 min-w-[200px]"
+          >
+            <button type="button" role="menuitem" className={itemCls} onClick={() => void runApprovedDownload('video')}>
+              <span className="font-medium">Video only</span>
+              {sizeLabel(approvedDownload.videoBytes) ? (
+                <span className="text-xs text-muted-foreground">{sizeLabel(approvedDownload.videoBytes)}</span>
+              ) : null}
+            </button>
+            <button type="button" role="menuitem" className={itemCls} onClick={() => void runApprovedDownload('everything')}>
+              <span className="font-medium">Video + extras</span>
+              <span className="text-xs text-muted-foreground">
+                {[
+                  `${approvedDownload.extrasCount + 1} files`,
+                  sizeLabel(approvedDownload.totalBytes),
+                ].filter(Boolean).join(' · ')}
+              </span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+    )
   }
 
   // Speed controls should be hidden only when an approved video is selected in the client view.
@@ -1777,6 +1898,21 @@ export default function VideoPlayer({
     document.addEventListener('pointerdown', handleClickOutside)
     return () => document.removeEventListener('pointerdown', handleClickOutside)
   }, [showQualityMenu])
+
+  // Close the download menu on click outside (mirrors the quality menu)
+  useEffect(() => {
+    if (!showDownloadMenu) return
+    function handleClickOutside(e: MouseEvent) {
+      const target = e.target as Node
+      const insideDesktop = Boolean(desktopDownloadControlsRef.current?.contains(target))
+      const insideMobile = Boolean(mobileDownloadControlsRef.current?.contains(target))
+      if (!insideDesktop && !insideMobile) {
+        setShowDownloadMenu(false)
+      }
+    }
+    document.addEventListener('pointerdown', handleClickOutside)
+    return () => document.removeEventListener('pointerdown', handleClickOutside)
+  }, [showDownloadMenu])
 
   // Close CC menu on click outside (mirrors the quality menu)
   useEffect(() => {
@@ -4749,6 +4885,8 @@ export default function VideoPlayer({
                   </Button>
                 )}
 
+                {renderApprovedDownloadControl('desktop')}
+
                 <Button
                   type="button"
                   variant="outline"
@@ -4758,19 +4896,6 @@ export default function VideoPlayer({
                 >
                   {isInFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
                 </Button>
-
-                {canShowApprovedDownload && approvedDownloadUrl && (
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    aria-label="Download approved video"
-                    title="Download approved video"
-                    onClick={() => void handleApprovedDownloadClick()}
-                  >
-                    Download
-                  </Button>
-                )}
               </div>
             </div>
 
@@ -5008,6 +5133,8 @@ export default function VideoPlayer({
                   )
                 })()}
 
+                {renderApprovedDownloadControl('mobile')}
+
                 <Button
                   type="button"
                   variant="outline"
@@ -5018,20 +5145,6 @@ export default function VideoPlayer({
                 >
                   {isInFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
                 </Button>
-
-                {canShowApprovedDownload && approvedDownloadUrl && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label="Download approved video"
-                    title="Download approved video"
-                    className="h-8 w-8"
-                    onClick={() => void handleApprovedDownloadClick()}
-                  >
-                    <Download className="w-4 h-4" />
-                  </Button>
-                )}
               </div>
             </div>
           </div>

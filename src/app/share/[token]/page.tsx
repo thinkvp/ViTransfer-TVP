@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
-import VideoPlayer from '@/components/VideoPlayer'
+import VideoPlayer, { type ApprovedDownloadInfo } from '@/components/VideoPlayer'
 
 export const dynamic = 'force-dynamic'
 import CommentInput, { MIN_COMMENT_PANEL_WIDTH } from '@/components/CommentInput'
@@ -1563,6 +1563,55 @@ export default function SharePage() {
     resolveDownloadTarget,
   })
 
+  // What the player's Download button can fetch for each approved video: the approved
+  // version's file plus the extras in its folder (the same set the Files view's
+  // "Everything" button downloads). A video missing here makes the player fall back to
+  // opening its Files folder.
+  const approvedDownloadSets = useMemo(() => {
+    const sets: Record<string, { folderName: string; video: DownloadableFile; extras: DownloadableFile[] }> = {}
+    for (const group of downloadableFiles || []) {
+      if (group.groupType !== 'video') continue
+      const files = [...(group.mainFile ? [group.mainFile] : []), ...group.subFiles]
+      const extras = files.filter((file) => file.type === 'asset')
+      for (const file of files) {
+        if (file.type === 'video' && file.isApproved === true && file.videoId) {
+          sets[file.videoId] = { folderName: group.name, video: file, extras }
+        }
+      }
+    }
+    return sets
+  }, [downloadableFiles])
+
+  const approvedDownloadInfo = useMemo(() => {
+    const sizeOf = (file: DownloadableFile) => {
+      const raw = Number(file.fileSizeBytes)
+      return Number.isFinite(raw) && raw > 0 ? raw : 0
+    }
+    const info: Record<string, ApprovedDownloadInfo> = {}
+    for (const [videoId, set] of Object.entries(approvedDownloadSets)) {
+      const videoBytes = sizeOf(set.video)
+      info[videoId] = {
+        videoBytes,
+        extrasCount: set.extras.length,
+        totalBytes: set.extras.reduce((total, file) => total + sizeOf(file), videoBytes),
+      }
+    }
+    return info
+  }, [approvedDownloadSets])
+
+  const handleDownloadApprovedVideo = useCallback(async (videoId: string, scope: 'video' | 'everything') => {
+    const set = approvedDownloadSets[videoId]
+    if (!set) return false
+    if (scope === 'everything' && set.extras.length > 0) {
+      await handleDownloadFiles(
+        [set.video, ...set.extras].map((file) => ({ ...file, downloadFolderPath: set.folderName })),
+      )
+    } else {
+      await handleDownloadFile(set.video)
+    }
+    return true
+  }, [approvedDownloadSets, handleDownloadFile, handleDownloadFiles])
+
   // Identity picked in the comment name picker (persisted by useCommentManagement).
   // Threaded into uploads/approvals so activity-feed attribution matches comments.
   const loadCommentIdentity = useCallback((): { authorName: string | null; recipientId: string | null } => {
@@ -1597,7 +1646,10 @@ export default function SharePage() {
   // know who they are — regardless of auth mode — so the check is per-project and never
   // goes stale across project switches (auth mode isn't refreshed on switch). Skips
   // admins, anyone who already chose a name for this project, and OTP sessions whose
-  // email maps to a project recipient (auto-derived).
+  // email maps to a project recipient (auto-derived). Also skipped when the feedback
+  // section is hidden: the name exists for comment attribution, and asking every viewer
+  // (e.g. a password handed out to an audience) would register each typed name as a
+  // project recipient and show them the client's recipient list.
   useEffect(() => {
     if (isAdminSession) { setNameCaptureState('done'); return }
     if (!isAuthenticated || !project) return
@@ -1617,7 +1669,7 @@ export default function SharePage() {
       }
     }
 
-    setNameCaptureState('needed')
+    setNameCaptureState(project.hideFeedback ? 'done' : 'needed')
   }, [isAdminSession, isAuthenticated, project, otpSessionEmail, loadCommentIdentity, persistCommentIdentity])
 
   // A typed (non-recipient) name is registered as a project recipient — same endpoint
@@ -3832,7 +3884,8 @@ export default function SharePage() {
                     shareToken={shareToken}
                     onStreamError={handleVideoStreamError}
                     commentsForTimeline={filteredComments}
-                    hideDownloadButton={true}
+                    onDownloadApprovedVideo={handleDownloadApprovedVideo}
+                    approvedDownloadInfo={approvedDownloadInfo}
                     useFullTimecode={Boolean(project?.useFullTimecode)}
                     showTimeDisplayToggle={true}
                     onCloseVideo={() => setDesktopContentTab('files')}
@@ -3884,6 +3937,8 @@ export default function SharePage() {
                   onCloseVideo={() => setDesktopContentTab('files')}
                   onStreamError={handleVideoStreamError}
                   fetchContentToken={fetchVideoToken}
+                  onDownloadApprovedVideo={handleDownloadApprovedVideo}
+                  approvedDownloadInfo={approvedDownloadInfo}
                 />
               )}
 
@@ -3917,6 +3972,8 @@ function ShareFeedbackGrid({
   onCloseVideo,
   onStreamError,
   fetchContentToken,
+  onDownloadApprovedVideo,
+  approvedDownloadInfo,
 }: {
   project: any
   readyVideos: any[]
@@ -3939,6 +3996,8 @@ function ShareFeedbackGrid({
   onCloseVideo?: () => void
   onStreamError?: (videoId: string) => void
   fetchContentToken: (videoId: string, quality: string) => Promise<string | null>
+  onDownloadApprovedVideo?: (videoId: string, scope: 'video' | 'everything') => Promise<boolean>
+  approvedDownloadInfo?: Record<string, ApprovedDownloadInfo>
 }) {
   const logoSrc = '/api/branding/logo'
   const [isDesktop, setIsDesktop] = useState(false)
@@ -4227,6 +4286,8 @@ function ShareFeedbackGrid({
               useFullTimecode={Boolean(project?.useFullTimecode)}
               showTimeDisplayToggle={true}
               onCloseVideo={onCloseVideo}
+              onDownloadApprovedVideo={onDownloadApprovedVideo}
+              approvedDownloadInfo={approvedDownloadInfo}
               fillContainer
               pinControlsToBottom={false}
               onEnterSubtitleEditMode={() => {

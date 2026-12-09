@@ -5,7 +5,12 @@ All notable changes to ViTransfer-TVP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.9.0] - 2026-12-09
+
+### Changed
+
+- **Download button on the video player for approved videos** — a blue Download button now sits beside the fullscreen button and downloads the video straight away, rather than sending viewers back to the Files view. If the video comes with extra files, it opens a short menu: Video only, or Video + extras. It now also shows when the feedback section is hidden.
+- **Hiding the feedback section also skips the "Who are you?" prompt** — with Hide Feedback Section on, the share page no longer asks visitors for their name, since there's nothing to comment on. This suits handing one share password to a wide audience, such as parents downloading a concert video: they enter the password and go straight to the video, and their names are no longer added to the project's recipients.
 
 ### Fixed
 
